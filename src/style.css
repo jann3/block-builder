@@ -67,6 +67,83 @@ body {
     margin-left: 4px;
 }
 
+#agent-row {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+}
+
+#agent-row[data-status="error"] #agent-label {
+    color: #ff3366;
+}
+
+/* ---- Agent switch ---- */
+#ui .switch {
+    position: relative;
+    width: 2.2rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+}
+
+/* The real checkbox stays focusable, but invisible under the slider. */
+#ui .switch input[type="checkbox"] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+}
+
+.switch .slider {
+    position: absolute;
+    inset: 0;
+    background: var(--color-bg-dark);
+    border: 1px solid var(--color-grid);
+    border-radius: 1.25rem;
+    pointer-events: none;
+    transition: background 0.3s, border-color 0.3s;
+}
+
+.switch .slider::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 0.15rem;
+    width: 0.85rem;
+    height: 0.85rem;
+    margin-top: -0.425rem;
+    background: var(--color-text);
+    border-radius: 50%;
+    transition: transform 0.3s, background 0.3s;
+}
+
+.switch input:checked + .slider {
+    background: var(--color-selected);
+    border-color: var(--color-selected);
+}
+
+.switch input:checked + .slider::before {
+    background: #fff;
+    transform: translateX(0.93rem);
+}
+
+.switch input:focus-visible + .slider {
+    outline: 2px solid var(--color-selected);
+    outline-offset: 2px;
+}
+
+#ui #agent-copy {
+    font-size: 0.85rem;
+    padding: 2px 8px;
+}
+
+#agent-copy[hidden] {
+    display: none;
+}
+
 #save-load-row > button,
 #import-export-row > button {
     flex: 1;
@@ -276,6 +353,11 @@ body {
     font-size: 0.95rem;
     margin: 0;
     line-height: 1.5;
+}
+
+.help-url {
+    overflow-wrap: anywhere;
+    user-select: all;
 }
 
 .help-shortcuts {

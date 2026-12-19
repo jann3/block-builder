@@ -12,6 +12,7 @@
     "vite": "^6.3.5"
   },
   "dependencies": {
+    "@netlify/blobs": "^11.1.15",
     "three": "^0.184.0"
   }
 }
