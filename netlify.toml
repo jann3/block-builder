@@ -1,3 +1,10 @@
 [build]
   command = "npm run build"
   publish = "dist"
+
+# The build expects to live under /block-builder/ (proxied from janne.dev).
+# This lets it also load on the Netlify URL itself, including previews.
+[[redirects]]
+  from = "/block-builder/*"
+  to = "/:splat"
+  status = 200
