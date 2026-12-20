@@ -378,7 +378,8 @@ body {
     margin-bottom: 0;
 }
 
-.help-section strong {
+.help-section strong,
+.help-section em {
     color: #fff;
 }
 
@@ -590,6 +591,63 @@ kbd {
 
 .modal-cancel-btn:hover {
     background: #3a3a3c;
+}
+
+/* ---- Tooltips (same look as the hint popovers) ---- */
+.tooltip {
+    position: fixed;
+    max-width: 15rem;
+    background: #2e2e30;
+    color: #ffffff;
+    border: 1px solid #a78bca;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    text-align: center;
+    box-shadow:
+        0 0 22px 6px rgba(255, 51, 102, 0.2),
+        0 2px 10px rgba(0, 0, 0, 0.5);
+    z-index: 1100;
+    visibility: hidden;
+    opacity: 0;
+}
+
+.tooltip.visible {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 0.2s;
+}
+
+/* Arrow, which also bridges the gap so the pointer can move onto the popover. */
+.tooltip::before {
+    content: '';
+    position: absolute;
+    top: -6px;
+    left: var(--arrow-x, 50%);
+    width: 10px;
+    height: 10px;
+    margin-left: -6px;
+    background: #2e2e30;
+    border-left: 1px solid #a78bca;
+    border-top: 1px solid #a78bca;
+    transform: rotate(45deg);
+}
+
+.tooltip.above::before {
+    top: auto;
+    bottom: -6px;
+    transform: rotate(225deg);
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
 /* ---- Hint popovers (shared) ---- */

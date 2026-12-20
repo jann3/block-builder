@@ -3,6 +3,8 @@
   Nothing is sent anywhere until the user enables it, and it pauses when idle.
 */
 
+import { setTooltip } from './tooltip.js';
+
 const API_URL = import.meta.env.VITE_API_URL || `${import.meta.env.BASE_URL}api`;
 const STORAGE_KEY = 'bb_agent_session'; // per tab, survives reload
 const MAX_RESULT = 4_500_000; // characters; function request bodies are capped
@@ -10,6 +12,7 @@ const PAUSED_KEY = 'bb_agent_paused';
 const IDLE_MS = 5 * 60_000; // polling stops after this long without a command
 const RETRY_MS = 3000;
 const MAX_RETRY_MS = 60_000;
+const OFF_TEXT = 'Let an AI agent work on this model [C]';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -41,13 +44,17 @@ export function setupAgentBridge({ container, execute }) {
       </span>
       <span id="agent-text">Connect</span>
     </label>
-    <button id="agent-copy" title="Copy a message to paste to your AI agent" hidden>Copy prompt</button>
+    <button id="agent-copy" hidden>Copy prompt</button>
+    <span id="agent-announce" class="visually-hidden" role="status"></span>
   `;
   container.appendChild(row);
 
   const toggle = row.querySelector('#agent-toggle');
   const copy = row.querySelector('#agent-copy');
   const text = row.querySelector('#agent-text');
+  const label = row.querySelector('#agent-label');
+  const announce = row.querySelector('#agent-announce');
+  setTooltip(copy, 'Copy a message to send your AI agent');
   let active = null; // { session, abort } while enabled
 
   const post = (body, signal) => fetch(API_URL, {
@@ -57,9 +64,13 @@ export function setupAgentBridge({ container, execute }) {
     signal,
   });
 
-  function setStatus(status, title) {
+  function setStatus(status, description) {
+    // Spoken only for changes the user did not make themselves.
+    if (status !== row.dataset.status) {
+      announce.textContent = status === 'paused' || status === 'error' ? description.replace(/[[\]]/g, '') : '';
+    }
     row.dataset.status = status;
-    row.title = title;
+    setTooltip(label, description, toggle);
     text.textContent = status === 'paused' ? 'Connect (paused)' : 'Connect';
   }
 
@@ -76,7 +87,7 @@ export function setupAgentBridge({ container, execute }) {
         const { command } = await res.json();
         result = undefined;
         if (abort.signal.aborted) return;
-        setStatus('connected', 'Agent connected');
+        setStatus('connected', 'Your AI agent can edit this model');
         retry = RETRY_MS;
         if (command) {
           result = { id: command.id, results: fit(execute(command.commands)) };
@@ -85,7 +96,7 @@ export function setupAgentBridge({ container, execute }) {
       } catch (err) {
         if (abort.signal.aborted) return;
         console.warn('Agent bridge:', err.message);
-        setStatus('error', 'Cannot reach the agent API, retrying');
+        setStatus('error', "Can't reach the agent service. Retrying.");
         if (result && Date.now() - lastCommand > IDLE_MS) result = undefined; // long expired
         await sleep(retry);
         retry = Math.min(retry * 2, MAX_RETRY_MS);
@@ -103,7 +114,7 @@ export function setupAgentBridge({ container, execute }) {
     active = { session, abort: new AbortController() };
     toggle.checked = true;
     copy.hidden = false;
-    setStatus('connecting', 'Connecting');
+    setStatus('connecting', 'Your AI agent can edit this model');
     run(active);
   }
 
@@ -120,14 +131,14 @@ export function setupAgentBridge({ container, execute }) {
     stop();
     sessionStorage.removeItem(PAUSED_KEY);
     sessionStorage.removeItem(STORAGE_KEY); // re-enabling issues a new ID, revoking the old one
-    setStatus('off', '');
+    setStatus('off', OFF_TEXT);
   }
 
   // Unlike disable, keeps the session ID so the agent can carry on after re-ticking.
   function pause() {
     stop();
     sessionStorage.setItem(PAUSED_KEY, '1');
-    setStatus('paused', 'Paused after 5 minutes without commands. Switch on to resume with the same ID.');
+    setStatus('paused', 'Paused after 5 minutes of inactivity. Switch on to resume [C]');
   }
 
   toggle.onchange =() => (toggle.checked ? enable() : disable());
@@ -136,12 +147,14 @@ export function setupAgentBridge({ container, execute }) {
     try {
       await navigator.clipboard.writeText(agentPrompt(active.session));
       copy.textContent = 'Copied';
-      setTimeout(() => { copy.textContent = 'Copy prompt'; }, 1500);
+      announce.textContent = 'Prompt copied';
+      setTimeout(() => { copy.textContent = 'Copy prompt'; announce.textContent = ''; }, 1500);
     } catch {
       window.prompt('Copy this prompt for your AI agent', agentPrompt(active.session));
     }
   };
 
-  if (sessionStorage.getItem(PAUSED_KEY)) setStatus('paused', 'Paused. Switch on to resume with the same ID.');
+  if (sessionStorage.getItem(PAUSED_KEY)) setStatus('paused', 'Paused. Switch on to resume [C]');
   else if (sessionStorage.getItem(STORAGE_KEY)) enable();
+  else setStatus('off', OFF_TEXT);
 }

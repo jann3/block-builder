@@ -88,4 +88,5 @@ Things to know:
 | Ctrl + I | Import OBJ file |
 | Ctrl + E | Export OBJ file |
 | O | Toggle Optimize on/off |
+| C | Connect or resume the AI agent |
 | ? | Open / close help |

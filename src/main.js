@@ -4,6 +4,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { createModel, DEFAULT_COLOR } from './model.js';
 import { createExecutor } from './commands.js';
 import { setupAgentBridge } from './agent.js';
+import { setTooltip, renderKeys } from './tooltip.js';
 
 /*
   CLEAN BASELINE IMPLEMENTATION
@@ -195,6 +196,17 @@ function updateGhost(intersect) {
   ghost.visible = true;
 }
 
+// Places the ghost under the last known pointer position, so it can be redrawn
+// without waiting for the mouse to move.
+function refreshGhost() {
+  if (mode !== 'place') return;
+  scene.updateMatrixWorld(); // blocks added since the last frame must be hittable
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects([...blocks, grid]);
+  if (hits.length) updateGhost(hits[0]);
+  else ghost.visible = false;
+}
+
 function placeBlock() {
   const pos = ghost.position.clone();
   const half = (blockSize - 1) / 2;
@@ -378,8 +390,7 @@ renderer.domElement.addEventListener('mousemove', e => {
   const hits = raycaster.intersectObjects([...blocks, grid]);
 
   if (mode === 'place') {
-    if (hits.length) updateGhost(hits[0]);
-    else ghost.visible = false;
+    refreshGhost();
   } else if (mode === 'select') {
     const blockHit = hits.find(h => blocks.includes(h.object));
     setHover(blockHit ? getBlocksInVolume(blockHit.object, blockHit.face.normal) : null);
@@ -417,7 +428,10 @@ renderer.domElement.addEventListener('click', e => {
     if (selectClickCount % 3 === 0) showHint(deleteHint);
   }
 
-  if (mode === 'place') placeBlock();
+  if (mode === 'place') {
+    placeBlock();
+    refreshGhost();
+  }
 });
 
 // ---------------- UI ----------------
@@ -430,14 +444,14 @@ ui.innerHTML = `
       <button id="select">Select</button>
     </div>
     <div class="ui-row" id="size-row">
-      <button id="size-down">−</button>
-      <span id="size-label">1×1</span>
-      <button id="size-up">+</button>
+      <button id="size-down" aria-label="Decrease size">−</button>
+      <span id="size-label" role="status">1×1</span>
+      <button id="size-up" aria-label="Increase size">+</button>
     </div>
   </div>
   <div id="ui-file">
     <div class="ui-row">
-      <input type="text" id="filename-input" placeholder="untitled" spellcheck="false" autocomplete="off" aria-label="File name" aria-describedby="filename-hint">
+      <input type="text" id="filename-input" placeholder="untitled" spellcheck="false" autocomplete="off" aria-label="File name">
       <button id="help-btn" aria-label="Help" aria-expanded="false" aria-controls="help-modal">?</button>
     </div>
     <div class="ui-group" role="group" aria-labelledby="group-browser">
@@ -473,12 +487,15 @@ function setMode(m) {
   mode = m;
   btnPlace.classList.toggle('active', m === 'place');
   btnSelect.classList.toggle('active', m === 'select');
+  btnPlace.setAttribute('aria-pressed', m === 'place');
+  btnSelect.setAttribute('aria-pressed', m === 'select');
 }
 
 btnPlace.onclick = () => {
   clearSelection();
   setHover(null);
   setMode('place');
+  refreshGhost();
 };
 
 btnSelect.onclick = () => {
@@ -612,11 +629,12 @@ function showLoadModal() {
       const delBtn = document.createElement('button');
       delBtn.className = 'modal-delete-btn';
       delBtn.textContent = '×';
-      delBtn.title = 'Delete save';
+      delBtn.setAttribute('aria-label', `Delete save ${name}`);
       delBtn.onclick = () => { model.deleteSave(name); showLoadModal(); };
 
       row.appendChild(loadBtn);
       row.appendChild(delBtn);
+      setTooltip(delBtn, 'Delete this save');
       list.appendChild(row);
     }
 
@@ -640,7 +658,7 @@ function showLoadModal() {
 function makeHint(text, role = 'status') {
   const el = document.createElement('div');
   el.className = 'hint-popover';
-  el.textContent = text;
+  renderKeys(el, text);
   el.setAttribute('role', role);
   el.setAttribute('aria-live', role === 'alert' ? 'assertive' : 'polite');
   el.setAttribute('aria-hidden', 'true');
@@ -670,8 +688,8 @@ function showHint(el) {
   }, 5000);
 }
 
-const ctrlAHint    = makeHint('CTRL+A to Select All');
-const deleteHint   = makeHint('Press Delete to remove blocks');
+const ctrlAHint    = makeHint('[Ctrl]+[A] to select all');
+const deleteHint   = makeHint('Press [Delete] to remove blocks');
 const filenameHint = makeHint('Enter a filename', 'alert');
 filenameHint.id    = 'filename-hint';
 
@@ -725,7 +743,7 @@ helpModal.innerHTML = `
           <h3>Saving &amp; Exporting</h3>
           <p><strong>Save / Load</strong> – Your work is saved in the browser. Enter a filename and click Save.</p>
           <p><strong>Export / Import</strong> – Exports and imports OBJ files. You can also drag and drop an OBJ into the viewport.</p>
-          <p><strong>Optimize</strong> – Merges faces and removes internal ones to lower the polygon count. Use it for finished assets going to other tools or games. Leave it off for files you want to import and keep editing.</p>
+          <p><strong>Optimize</strong> – Merges faces and removes internal ones to lower the polygon count. Use it for finished assets going to other tools or games. <em>Leave it off</em> for files you want to keep editing.</p>
         </section>
       </div>
       <section class="help-section help-shortcuts-section">
@@ -742,6 +760,7 @@ helpModal.innerHTML = `
           <dt><kbd>Ctrl</kbd>+<kbd>I</kbd></dt><dd>Import OBJ</dd>
           <dt><kbd>Ctrl</kbd>+<kbd>E</kbd></dt><dd>Export OBJ</dd>
           <dt><kbd>O</kbd></dt><dd>Toggle Optimize</dd>
+          <dt><kbd>C</kbd></dt><dd>Connect or resume AI agent</dd>
           <dt><kbd>?</kbd></dt><dd>Open this help</dd>
         </dl>
       </section>
@@ -752,7 +771,7 @@ helpModal.innerHTML = `
           <li>Under <strong>AI agent</strong>, switch on <strong>Connect</strong> and click <strong>Copy prompt</strong>.</li>
           <li>Paste it to your assistant, then tell it what to build.</li>
         </ol>
-        <p class="help-note">Keep this tab open. Connect switches off after 5 minutes of inactivity; switch it back on to carry on. Only share the prompt with your assistant, as it lets them change your models and saves.</p>
+        <p class="help-note">Keep this tab open. Connect switches off after 5 minutes of inactivity; switch it back on, or press <kbd>C</kbd>, to carry on. Only share the prompt with your assistant, as it lets them change your models and saves.</p>
       </section>
     </div>
   </div>
@@ -865,6 +884,13 @@ window.addEventListener('keydown', e => {
     return;
   }
 
+  // Only ever switches on: switching off cancels the session ID.
+  if (e.key === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const agent = document.getElementById('agent-toggle');
+    if (!agent.checked) agent.click();
+    return;
+  }
+
   keysHeld.add(e.key);
   if (e.key === ' ') {
     e.preventDefault();
@@ -875,6 +901,7 @@ window.addEventListener('keydown', e => {
       clearSelection();
       setHover(null);
       setMode('place');
+      refreshGhost();
     }
   }
   if (e.key === 'Delete') deleteSelected();
@@ -884,6 +911,24 @@ window.addEventListener('keyup', e => {
   if (document.activeElement === document.getElementById('filename-input')) return;
   keysHeld.delete(e.key);
 });
+
+// ---------------- Descriptions ----------------
+for (const [id, text] of Object.entries({
+  'place':          'Place blocks. [Space] switches mode',
+  'select':         'Select, move and delete blocks. [Space] switches mode',
+  'size-down':      'Smaller size [−]',
+  'size-up':        'Larger size [+]',
+  'filename-input': 'Name for browser saves and exported files',
+  'help-btn':       'How to use Block Builder [?]',
+  'save':           'Save in this browser [Ctrl]+[S]',
+  'load':           'Open a save from this browser [Ctrl]+[L]',
+  'export':         'Download the model as an OBJ file [Ctrl]+[E]',
+  'import':         'Add an OBJ file from your device [Ctrl]+[I]',
+})) {
+  setTooltip(document.getElementById(id), text);
+}
+setTooltip(document.getElementById('optimize-label'), 'Export with fewer polygons for finished models [O]', document.getElementById('optimize'));
+setTooltip(helpModal.querySelector('.help-close'), 'Close help [Esc]');
 
 // ---------------- Agent API ----------------
 setupAgentBridge({
