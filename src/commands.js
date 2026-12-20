@@ -126,6 +126,16 @@ export function createExecutor({ model, releaseBlocks, getFileName, setFileName,
       return { updated: targets.length };
     },
 
+    center_model: () => {
+      if (!blocks.length) return { moved: { x: 0, z: 0 }, bounds: null };
+      const { min, max } = info().bounds;
+      // A cell spans x..x+1, so the model's middle is (min + max + 1) / 2.
+      const x = -Math.round((min.x + max.x + 1) / 2);
+      const z = -Math.round((min.z + max.z + 1) / 2);
+      blocks.forEach(b => { b.position.x += x; b.position.z += z; });
+      return { moved: { x, z }, bounds: info().bounds };
+    },
+
     clear: () => ({ removed: model.clear() }),
 
     load_model: ({ model: data, mode = 'replace' }) => {

@@ -54,7 +54,7 @@ curl http://localhost:8888/api -d '{"session":"<id>","commands":[
 ]}'
 ```
 
-Coordinates are integer grid cells, with `y = 0` resting on the ground. A single command returns `{ok, result}` or `{ok:false, error:{code, message}}`; a batch returns `{ok, results}`, stopping at the first failure without rollback.
+Coordinates are integer grid cells, with `y = 0` resting on the ground and `x = 0, z = 0` in the middle of the grid. `center_model` shifts a finished model over the middle. A single command returns `{ok, result}` or `{ok:false, error:{code, message}}`; a batch returns `{ok, results}`, stopping at the first failure without rollback.
 
 Things to know:
 

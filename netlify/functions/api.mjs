@@ -47,7 +47,7 @@ const DESCRIPTION = {
     batch: { session: '<id>', commands: [{ op: 'clear' }, { op: 'get_info' }] },
     response: '{ok:true, result} for single; {ok, results:[{ok, result|error}]} for batch.',
     batchSemantics: 'Runs in order, stops at the first failure. Not rolled back.',
-    coordinates: 'Integer grid cells. y = 0 rests on the ground.',
+    coordinates: 'Integer grid cells. y = 0 rests on the ground. x = 0, z = 0 is the middle of the grid, not a corner: centre what you build there, using negative coordinates on one side, or call center_model afterwards.',
   },
   limits: LIMITS,
   types: PARAM_TYPES,

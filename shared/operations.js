@@ -2,7 +2,8 @@
   API contract, shared by the Netlify Function (validation + self-description)
   and the browser (execution). Contains no modelling logic.
 
-  Coordinates are integer grid cells. y = 0 is the layer resting on the ground.
+  Coordinates are integer grid cells. y = 0 is the layer resting on the ground,
+  and x = 0, z = 0 is the middle of the grid.
 */
 
 export const LIMITS = {
@@ -27,6 +28,7 @@ export const OPERATIONS = {
   remove_box:   { description: 'Remove every block in the box from..to (inclusive).', params: { from: 'cell', to: 'cell' } },
   update_block: { description: 'Recolour and/or move (to) the block at a cell.', params: { x: 'int', y: 'int', z: 'int', color: 'color?', to: 'cell?' } },
   set_color:    { description: 'Recolour all blocks, or only those in the box from..to.', params: { color: 'color', from: 'cell?', to: 'cell?' } },
+  center_model: { description: 'Shift the whole model in x and z so it sits over the middle of the grid, to the nearest whole cell. Height is unchanged. Block coordinates change.', params: {} },
   clear:        { description: 'Remove all blocks.', params: {} },
   load_model:   { description: 'Load model JSON: {"blocks":[{"x","y","z","color"?}]}. mode "replace" (default) or "merge".', params: { model: 'model', mode: 'mode?' } },
   save:         { description: "Save to the browser's localStorage, overwriting any save of the same name.", params: { name: 'name' } },

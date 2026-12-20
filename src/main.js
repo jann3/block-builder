@@ -113,12 +113,23 @@ const gridMaterial = new THREE.ShaderMaterial({
     uniform float uLineWidth;
     uniform vec3 uCenter;
     varying vec3 vWorldPosition;
+
+    // Antialiased line coverage for one spacing. Lines fade out once they are
+    // only a few pixels apart, which would otherwise shimmer into moire.
+    float gridLines(vec2 coord, vec2 pixel, float spacing) {
+      vec2 d = abs(mod(coord + spacing * 0.5, spacing) - spacing * 0.5);
+      vec2 width = max(vec2(uLineWidth), pixel * 0.5);
+      vec2 cover = 1.0 - smoothstep(width - pixel * 0.5, width + pixel * 0.5, d);
+      cover *= 1.0 - smoothstep(0.15, 0.4, pixel / spacing);
+      return max(cover.x, cover.y);
+    }
+
     void main() {
       vec2 coord = vWorldPosition.xz + uSize / 2.0;
       float spacing = uSize / float(uDivisions);
-      vec2 modCoord = mod(coord, spacing);
-      float line = step(modCoord.x, uLineWidth) + step(spacing - modCoord.x, uLineWidth)
-                 + step(modCoord.y, uLineWidth) + step(spacing - modCoord.y, uLineWidth);
+      vec2 pixel = fwidth(coord);
+      // Every tenth line stays when the single-block lines get too dense.
+      float line = max(gridLines(coord, pixel, spacing), gridLines(coord, pixel, spacing * 10.0));
       float dist = distance(vWorldPosition.xz, uCenter.xz);
       float fade = 1.0 - smoothstep(uFadeDistance * 0.2, uFadeDistance, dist);
       float alpha = clamp(line * fade, 0.0, 1.0);
@@ -133,6 +144,24 @@ const gridMaterial = new THREE.ShaderMaterial({
 const grid = new THREE.Mesh(gridGeometry, gridMaterial);
 grid.frustumCulled = false;
 scene.add(grid);
+
+// The fade (and the plane under it) widens so the grid still shows around the
+// furthest block from the middle.
+const MIN_FADE = gridMaterial.uniforms.uFadeDistance.value;
+
+function updateGrid() {
+  let reach = 0;
+  for (const { position: p } of blocks) {
+    reach = Math.max(reach, Math.hypot(Math.abs(p.x) + 0.5, Math.abs(p.z) + 0.5));
+  }
+  const fade = gridMaterial.uniforms.uFadeDistance;
+  const target = Math.max(MIN_FADE, reach * 1.5 + 4);
+  if (fade.value === target) return;
+  fade.value += (target - fade.value) * 0.15; // ease rather than jump
+  if (Math.abs(target - fade.value) < 0.05) fade.value = target;
+  const scale = Math.max(1, (fade.value * 2) / GRID_SIZE);
+  grid.scale.set(scale, 1, scale);
+}
 
 // ---------------- Ground Plane ----------------
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -969,6 +998,7 @@ function animate() {
     controls.target.add(_panDelta);
   }
 
+  updateGrid();
   controls.update();
   renderer.render(scene, camera);
 }
