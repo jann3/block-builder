@@ -36,6 +36,45 @@
             content="A simple browser-based 3D voxel tool for placing blocks on a grid and exporting the result as an OBJ file."
         />
         <meta name="twitter:image" content="https://janne.dev/block-builder/block-builder.webp" />
+        <link rel="service-desc" href="https://janne.dev/block-builder/api" type="application/json" />
+        <script type="application/ld+json">
+            {
+                "@context": "https://schema.org",
+                "@type": "WebApplication",
+                "name": "Block Builder",
+                "url": "https://janne.dev/block-builder/",
+                "description": "A browser-based 3D voxel tool for building with blocks and exporting OBJ meshes, which AI agents can control through an HTTP API.",
+                "applicationCategory": "DesignApplication",
+                "operatingSystem": "Any",
+                "browserRequirements": "Requires JavaScript and WebGL",
+                "featureList": [
+                    "Create, move, recolour and remove blocks on a 3D grid, individually or in batches",
+                    "Inspect the model: blocks, block count, bounds, dimensions and colours",
+                    "Save, load, list and delete models in the browser's localStorage",
+                    "Import OBJ files made by Block Builder",
+                    "Export the model to an OBJ file",
+                    "Optimized OBJ export for final assets: culls internal faces and merges the rest to lower the polygon count",
+                    "Centre the model on the grid",
+                    "Read and load the model as JSON (JSON and saves keep colours; OBJ files do not)"
+                ],
+                "softwareHelp": {
+                    "@type": "CreativeWork",
+                    "name": "Connecting an AI agent",
+                    "text": "1. A person opens Block Builder, switches on Connect (under AI agent) and clicks Copy prompt, which contains the API address and session ID. The agent cannot obtain the ID from this page: ask the person for that prompt. 2. Send GET to https://janne.dev/block-builder/api for every operation, parameter and limit. 3. Send POST to the same address with a JSON body {\"session\": ID, \"op\": name, \"params\": {...}} or {\"session\": ID, \"commands\": [...]} to batch. 4. Inspect the model with get_info before changing it. Coordinates are integer grid cells and y = 0 rests on the ground. x = 0, z = 0 is the middle of the grid, so centre models there (negative coordinates are allowed) or call center_model. The tab must stay open. Connect switches off after 5 minutes without a command (error NO_ACTIVE_SESSION); ask the person to switch it on again."
+                },
+                "potentialAction": {
+                    "@type": "ControlAction",
+                    "name": "Control an open Block Builder session",
+                    "target": {
+                        "@type": "EntryPoint",
+                        "urlTemplate": "https://janne.dev/block-builder/api",
+                        "httpMethod": "POST",
+                        "encodingType": "application/json",
+                        "contentType": "application/json"
+                    }
+                }
+            }
+        </script>
         <link rel="stylesheet" href="/src/style.css" />
     </head>
     <body>

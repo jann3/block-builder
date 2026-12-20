@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls';
+import { createModel, DEFAULT_COLOR } from './model.js';
+import { createExecutor } from './commands.js';
+import { setupAgentBridge } from './agent.js';
+import { setTooltip, renderKeys } from './tooltip.js';
 
 /*
   CLEAN BASELINE IMPLEMENTATION
@@ -109,12 +113,23 @@ const gridMaterial = new THREE.ShaderMaterial({
     uniform float uLineWidth;
     uniform vec3 uCenter;
     varying vec3 vWorldPosition;
+
+    // Antialiased line coverage for one spacing. Lines fade out once they are
+    // only a few pixels apart, which would otherwise shimmer into moire.
+    float gridLines(vec2 coord, vec2 pixel, float spacing) {
+      vec2 d = abs(mod(coord + spacing * 0.5, spacing) - spacing * 0.5);
+      vec2 width = max(vec2(uLineWidth), pixel * 0.5);
+      vec2 cover = 1.0 - smoothstep(width - pixel * 0.5, width + pixel * 0.5, d);
+      cover *= 1.0 - smoothstep(0.15, 0.4, pixel / spacing);
+      return max(cover.x, cover.y);
+    }
+
     void main() {
       vec2 coord = vWorldPosition.xz + uSize / 2.0;
       float spacing = uSize / float(uDivisions);
-      vec2 modCoord = mod(coord, spacing);
-      float line = step(modCoord.x, uLineWidth) + step(spacing - modCoord.x, uLineWidth)
-                 + step(modCoord.y, uLineWidth) + step(spacing - modCoord.y, uLineWidth);
+      vec2 pixel = fwidth(coord);
+      // Every tenth line stays when the single-block lines get too dense.
+      float line = max(gridLines(coord, pixel, spacing), gridLines(coord, pixel, spacing * 10.0));
       float dist = distance(vWorldPosition.xz, uCenter.xz);
       float fade = 1.0 - smoothstep(uFadeDistance * 0.2, uFadeDistance, dist);
       float alpha = clamp(line * fade, 0.0, 1.0);
@@ -130,11 +145,29 @@ const grid = new THREE.Mesh(gridGeometry, gridMaterial);
 grid.frustumCulled = false;
 scene.add(grid);
 
+// The fade (and the plane under it) widens so the grid still shows around the
+// furthest block from the middle.
+const MIN_FADE = gridMaterial.uniforms.uFadeDistance.value;
+
+function updateGrid() {
+  let reach = 0;
+  for (const { position: p } of blocks) {
+    reach = Math.max(reach, Math.hypot(Math.abs(p.x) + 0.5, Math.abs(p.z) + 0.5));
+  }
+  const fade = gridMaterial.uniforms.uFadeDistance;
+  const target = Math.max(MIN_FADE, reach * 1.5 + 4);
+  if (fade.value === target) return;
+  fade.value += (target - fade.value) * 0.15; // ease rather than jump
+  if (Math.abs(target - fade.value) < 0.05) fade.value = target;
+  const scale = Math.max(1, (fade.value * 2) / GRID_SIZE);
+  grid.scale.set(scale, 1, scale);
+}
+
 // ---------------- Ground Plane ----------------
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-// ---------------- State ----------------
-const blocks = [];
+const model = createModel(scene);
+const { blocks } = model;
 const selectedBlocks = new Set();
 let mode = 'place';
 let currentFileName = '';
@@ -144,8 +177,7 @@ let blockSizeIndex = 0;
 let blockSize = 1;
 
 // ---------------- Materials ----------------
-const blockMaterial = new THREE.MeshStandardMaterial({ color: 0xc6a6c9 });
-const hoverMaterial = new THREE.MeshStandardMaterial({ color: new THREE.Color(0xc6a6c9).multiplyScalar(0.72) });
+const hoverMaterial = new THREE.MeshStandardMaterial({ color: new THREE.Color(DEFAULT_COLOR).multiplyScalar(0.72) });
 const selectedMaterial = new THREE.MeshStandardMaterial({ color: 0xff3366 });
 
 // ---------------- Helpers ----------------
@@ -154,15 +186,6 @@ const mouse = new THREE.Vector2();
 
 function snap(v) {
   return Math.floor(v) + 0.5;
-}
-
-
-function isOccupied(x, y, z) {
-  return blocks.some(b =>
-    b.position.x === x &&
-    b.position.y === y &&
-    b.position.z === z
-  );
 }
 
 // ---------------- Ghost ----------------
@@ -202,27 +225,30 @@ function updateGhost(intersect) {
   ghost.visible = true;
 }
 
+// Places the ghost under the last known pointer position, so it can be redrawn
+// without waiting for the mouse to move.
+function refreshGhost() {
+  if (mode !== 'place') return;
+  scene.updateMatrixWorld(); // blocks added since the last frame must be hittable
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects([...blocks, grid]);
+  if (hits.length) updateGhost(hits[0]);
+  else ghost.visible = false;
+}
+
 function placeBlock() {
   const pos = ghost.position.clone();
   const half = (blockSize - 1) / 2;
+  const cells = [];
 
   for (let dx = -half; dx <= half; dx++) {
     for (let dy = -half; dy <= half; dy++) {
       for (let dz = -half; dz <= half; dz++) {
-        const bx = pos.x + dx;
-        const by = pos.y + dy;
-        const bz = pos.z + dz;
-        if (isOccupied(bx, by, bz)) continue;
-        const mat = blockMaterial.clone();
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
-        mesh.userData.originalMaterial = mat;
-        mesh.userData.blockSize = 1;
-        mesh.position.set(bx, by, bz);
-        scene.add(mesh);
-        blocks.push(mesh);
+        cells.push([pos.x + dx, pos.y + dy, pos.z + dz]);
       }
     }
   }
+  model.addBlocks(cells);
 }
 
 // ---------------- Selection ----------------
@@ -289,331 +315,25 @@ function getBlocksInVolume(hitObj, faceNormal) {
 }
 
 // ---------------- Export OBJ (KNOWN GOOD) ----------------
-function exportOBJ() {
-  if (!blocks.length) return;
-
-  const verts = [
-    [0,0,0],[1,0,0],[1,1,0],[0,1,0],
-    [0,0,1],[1,0,1],[1,1,1],[0,1,1]
-  ];
-
-  const faces = [
-    [1,2,3],[1,3,4],
-    [5,8,7],[5,7,6],
-    [1,5,6],[1,6,2],
-    [2,6,7],[2,7,3],
-    [3,7,8],[3,8,4],
-    [4,8,5],[4,5,1]
-  ];
-
-  let obj = '';
-  let offset = 0;
-
-  for (const b of blocks) {
-    const { x, y, z } = b.position;
-    const s = b.userData.blockSize || 1;
-
-    for (const v of verts) {
-      obj += `v ${v[0]*s+x} ${v[1]*s+y} ${v[2]*s+z}\n`;
-    }
-
-    for (const f of faces) {
-      obj += `f ${f[0]+offset} ${f[1]+offset} ${f[2]+offset}\n`;
-    }
-
-    offset += 8;
-  }
-
+// ---------------- File actions ----------------
+function downloadOBJ(obj, fallbackName) {
   const blob = new Blob([obj], { type: 'text/plain' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = currentFileName ? `${currentFileName}.obj` : 'model.obj';
+  a.download = currentFileName ? `${currentFileName}.obj` : fallbackName;
   a.click();
 }
 
-// ---------------- Export Optimized OBJ ----------------
-function exportOptimizedOBJ() {
-  if (!blocks.length) return;
-
-  // Expand each block into its constituent unit cells.
-  const gb = [];
-  for (const b of blocks) {
-    const s = b.userData.blockSize || 1;
-    const ox = Math.round(b.position.x - s / 2);
-    const oy = Math.round(b.position.y - s / 2);
-    const oz = Math.round(b.position.z - s / 2);
-    for (let dx = 0; dx < s; dx++)
-      for (let dy = 0; dy < s; dy++)
-        for (let dz = 0; dz < s; dz++)
-          gb.push([ox + dx, oy + dy, oz + dz]);
-  }
-
-  const occ = new Set(gb.map(([x, y, z]) => `${x},${y},${z}`));
-  const has = (x, y, z) => occ.has(`${x},${y},${z}`);
-
-  const verts = [];
-  const quads = [];
-  const vmap  = new Map();
-
-  function getV(x, y, z) {
-    const k = `${x},${y},${z}`;
-    if (!vmap.has(k)) { vmap.set(k, verts.length + 1); verts.push([x, y, z]); }
-    return vmap.get(k);
-  }
-
-  const faceTypes = [
-    [0, +1, 1, 2],
-    [0, -1, 1, 2],
-    [1, +1, 0, 2],
-    [1, -1, 0, 2],
-    [2, +1, 0, 1],
-    [2, -1, 0, 1],
-  ];
-
-  const lo = [Infinity, Infinity, Infinity];
-  const hi = [-Infinity, -Infinity, -Infinity];
-  for (const b of gb) for (let i = 0; i < 3; i++) {
-    if (b[i] < lo[i]) lo[i] = b[i];
-    if (b[i] > hi[i]) hi[i] = b[i];
-  }
-
-  // Phase 1: greedy meshing — collect rectangles per plane, don't emit yet.
-  const planeRects = new Map();
-
-  for (const [na, nd, ua, va] of faceTypes) {
-    for (let s = lo[na]; s <= hi[na]; s++) {
-      const uw = hi[ua] - lo[ua] + 1;
-      const vw = hi[va] - lo[va] + 1;
-      const grid = Array.from({ length: uw }, () => new Uint8Array(vw));
-      const done = Array.from({ length: uw }, () => new Uint8Array(vw));
-
-      for (const b of gb) {
-        if (b[na] !== s) continue;
-        const nb = [b[0], b[1], b[2]];
-        nb[na] += nd;
-        if (!has(nb[0], nb[1], nb[2]))
-          grid[b[ua] - lo[ua]][b[va] - lo[va]] = 1;
-      }
-
-      const nv = s + (nd === 1 ? 1 : 0);
-      const key = `${na},${nd},${nv}`;
-      if (!planeRects.has(key)) planeRects.set(key, []);
-      const rects = planeRects.get(key);
-
-      for (let i = 0; i < uw; i++) {
-        for (let j = 0; j < vw; j++) {
-          if (!grid[i][j] || done[i][j]) continue;
-
-          let wi = 1;
-          while (i + wi < uw && grid[i + wi][j] && !done[i + wi][j]) wi++;
-
-          let wj = 1;
-          ext: while (j + wj < vw) {
-            for (let di = 0; di < wi; di++) {
-              if (!grid[i + di][j + wj] || done[i + di][j + wj]) break ext;
-            }
-            wj++;
-          }
-
-          for (let di = 0; di < wi; di++)
-            for (let dj = 0; dj < wj; dj++)
-              done[i + di][j + dj] = 1;
-
-          rects.push({ na, nd, ua, va, nv,
-            u0: lo[ua] + i,     u1: lo[ua] + i + wi,
-            v0: lo[va] + j,     v1: lo[va] + j + wj });
-        }
-      }
-    }
-  }
-
-  // Phase 2: normalise boundaries then merge without introducing T-junctions.
-  for (const rects of planeRects.values()) {
-
-    // Step A — collect every u/v boundary coordinate from all rects in this plane
-    // and split every rect along all of them. After this, all rects are atomic:
-    // each spans exactly one boundary interval in each axis, so no T-junctions exist.
-    const uSet = new Set(), vSet = new Set();
-    for (const r of rects) { uSet.add(r.u0); uSet.add(r.u1); vSet.add(r.v0); vSet.add(r.v1); }
-    const uB = [...uSet].sort((a, b) => a - b);
-    const vB = [...vSet].sort((a, b) => a - b);
-
-    const atomics = [];
-    for (const r of rects) {
-      const us = uB.filter(u => u >= r.u0 && u <= r.u1);
-      const vs = vB.filter(v => v >= r.v0 && v <= r.v1);
-      for (let ui = 0; ui < us.length - 1; ui++)
-        for (let vi = 0; vi < vs.length - 1; vi++)
-          atomics.push({ ...r, u0: us[ui], u1: us[ui + 1], v0: vs[vi], v1: vs[vi + 1] });
-    }
-    rects.length = 0;
-    rects.push(...atomics);
-
-    // Step B — T-junction-safe merge: only merge two rects when no third rect has
-    // a corner on the boundary being eliminated. The range check is inclusive so it
-    // also catches junction-point corners at the endpoints of the eliminated edge —
-    // those become interior to the merged rect's outer edges and would be T-junctions.
-    let changed = true;
-    while (changed) {
-      changed = false;
-      outer: for (let i = 0; i < rects.length; i++) {
-        for (let j = i + 1; j < rects.length; j++) {
-          const a = rects[i], b = rects[j];
-          let m = null, fAxis, fCoord, rMin, rMax;
-
-          if      (a.u1===b.u0 && a.v0===b.v0 && a.v1===b.v1) { m={...a,u1:b.u1}; fAxis='u'; fCoord=a.u1; rMin=a.v0; rMax=a.v1; }
-          else if (b.u1===a.u0 && a.v0===b.v0 && a.v1===b.v1) { m={...a,u0:b.u0}; fAxis='u'; fCoord=b.u1; rMin=a.v0; rMax=a.v1; }
-          else if (a.v1===b.v0 && a.u0===b.u0 && a.u1===b.u1) { m={...a,v1:b.v1}; fAxis='v'; fCoord=a.v1; rMin=a.u0; rMax=a.u1; }
-          else if (b.v1===a.v0 && a.u0===b.u0 && a.u1===b.u1) { m={...a,v0:b.v0}; fAxis='v'; fCoord=b.v1; rMin=a.u0; rMax=a.u1; }
-
-          if (!m) continue;
-
-          let safe = true;
-          for (let k = 0; k < rects.length && safe; k++) {
-            if (k === i || k === j) continue;
-            const c = rects[k];
-            for (const [cu, cv] of [[c.u0,c.v0],[c.u1,c.v0],[c.u1,c.v1],[c.u0,c.v1]]) {
-              const hit = fAxis === 'u'
-                ? cu === fCoord && cv >= rMin && cv <= rMax
-                : cv === fCoord && cu >= rMin && cu <= rMax;
-              if (hit) { safe = false; break; }
-            }
-          }
-
-          if (safe) { rects[i] = m; rects.splice(j, 1); changed = true; break outer; }
-        }
-      }
-    }
-  }
-
-  // Phase 3: emit merged rects as 4-vertex quads.
-  for (const rects of planeRects.values()) {
-    for (const { na, nd, ua, va, nv, u0, u1, v0, v1 } of rects) {
-      const pt = (u, v) => { const c = [0, 0, 0]; c[na] = nv; c[ua] = u; c[va] = v; return c; };
-      const flip = na % 2 === 0 ? nd : -nd;
-      const corners = flip > 0
-        ? [pt(u0,v0), pt(u1,v0), pt(u1,v1), pt(u0,v1)]
-        : [pt(u0,v0), pt(u0,v1), pt(u1,v1), pt(u1,v0)];
-      quads.push(corners.map(([x, y, z]) => getV(x, y, z)));
-    }
-  }
-
-  let obj = '';
-  for (const [x, y, z] of verts) obj += `v ${x} ${y} ${z}\n`;
-  for (const f of quads)         obj += `f ${f.join(' ')}\n`;
-
-  const blob = new Blob([obj], { type: 'text/plain' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = currentFileName ? `${currentFileName}.obj` : 'model_optimized.obj';
-  a.click();
+function exportOBJ(optimize) {
+  if (!blocks.length) return '';
+  const obj = optimize ? model.buildOptimizedOBJ() : model.buildOBJ();
+  downloadOBJ(obj, optimize ? 'model_optimized.obj' : 'model.obj');
+  return obj;
 }
 
-// ---------------- Import OBJ ----------------
-function importOBJ(text) {
-  const lines = text.split('\n');
-  const verts = [];
-  const faces = [];
-
-  for (const line of lines) {
-    const parts = line.trim().split(/\s+/);
-    if (parts[0] === 'v') {
-      verts.push([parseFloat(parts[1]), parseFloat(parts[2]), parseFloat(parts[3])]);
-    } else if (parts[0] === 'f') {
-      const indices = parts.slice(1).map(p => parseInt(p.split('/')[0]) - 1);
-      for (let i = 1; i < indices.length - 1; i++) {
-        faces.push([indices[0], indices[i], indices[i + 1]]);
-      }
-    }
-  }
-
-  if (verts.length === 0) return;
-
-  // Non-optimized export writes verts starting at the block center (not the true corner),
-  // so all coordinates are half-integers. Optimized export uses integer coords.
-  const isNonOptimized = verts.some(v =>
-    v.some(c => Math.abs(((c % 1) + 1) % 1 - 0.5) < 0.01)
-  );
-
-  const blockSet = new Set();
-
-  if (isNonOptimized) {
-    // exportOBJ writes 8 consecutive verts per block starting at the block center,
-    // so the minimum corner of each group IS the block center position.
-    for (let i = 0; i < verts.length; i += 8) {
-      const g = verts.slice(i, i + 8);
-      if (g.length < 8) break;
-      const cx = Math.min(...g.map(v => v[0]));
-      const cy = Math.min(...g.map(v => v[1]));
-      const cz = Math.min(...g.map(v => v[2]));
-      blockSet.add(`${cx},${cy},${cz}`);
-    }
-  } else {
-    // Optimized export uses integer vertex coords. Reconstruct each block by finding
-    // which unit cell sits behind each face (offset 0.5 inward from the face).
-    for (const [ia, ib, ic] of faces) {
-      const a = verts[ia], b = verts[ib], c = verts[ic];
-
-      // The face is perpendicular to the axis with the least variation across vertices.
-      const diffs = [0, 1, 2].map(ax =>
-        Math.max(Math.abs(a[ax]-b[ax]), Math.abs(a[ax]-c[ax]), Math.abs(b[ax]-c[ax]))
-      );
-      const axis = diffs.indexOf(Math.min(...diffs));
-
-      // Compute outward normal via cross product to determine which side the block is on.
-      const e1 = [b[0]-a[0], b[1]-a[1], b[2]-a[2]];
-      const e2 = [c[0]-a[0], c[1]-a[1], c[2]-a[2]];
-      const norm = [
-        e1[1]*e2[2] - e1[2]*e2[1],
-        e1[2]*e2[0] - e1[0]*e2[2],
-        e1[0]*e2[1] - e1[1]*e2[0]
-      ];
-
-      const faceCoord = a[axis];
-      const normalDir = norm[axis] > 0 ? 1 : -1;
-      // Block center on this axis is 0.5 units inward from the face.
-      const blockAxisCoord = faceCoord - normalDir * 0.5;
-
-      const ua = (axis + 1) % 3;
-      const va = (axis + 2) % 3;
-      const minU = Math.floor(Math.min(a[ua], b[ua], c[ua]));
-      const maxU = Math.ceil(Math.max(a[ua], b[ua], c[ua]));
-      const minV = Math.floor(Math.min(a[va], b[va], c[va]));
-      const maxV = Math.ceil(Math.max(a[va], b[va], c[va]));
-
-      // Each unit cell in the face's bounding rectangle is one block.
-      for (let u = minU; u < maxU; u++) {
-        for (let v = minV; v < maxV; v++) {
-          const pos = [0, 0, 0];
-          pos[axis] = blockAxisCoord;
-          pos[ua] = u + 0.5;
-          pos[va] = v + 0.5;
-          blockSet.add(`${pos[0]},${pos[1]},${pos[2]}`);
-        }
-      }
-    }
-  }
-
-  for (const key of blockSet) {
-    const [x, y, z] = key.split(',').map(Number);
-    if (isOccupied(x, y, z)) continue;
-    const mat = blockMaterial.clone();
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
-    mesh.userData.originalMaterial = mat;
-    mesh.position.set(x, y, z);
-    scene.add(mesh);
-    blocks.push(mesh);
-  }
-}
-
-// ---------------- LocalStorage Save / Load ----------------
-const LS_PREFIX = 'bb_save_';
-
-function getSaveNames() {
-  return Object.keys(localStorage)
-    .filter(k => k.startsWith(LS_PREFIX))
-    .map(k => k.slice(LS_PREFIX.length))
-    .sort();
+function setFileName(name) {
+  currentFileName = name;
+  document.getElementById('filename-input').value = name;
 }
 
 function saveToLocalStorage() {
@@ -623,39 +343,18 @@ function saveToLocalStorage() {
     document.getElementById('filename-input').focus();
     return;
   }
-  const data = JSON.stringify(blocks.map(b => ({
-    x: b.position.x, y: b.position.y, z: b.position.z,
-    s: b.userData.blockSize || 1
-  })));
-  localStorage.setItem(LS_PREFIX + name, data);
+  model.writeSave(name);
+}
+
+// Selection and hover must be released before blocks are removed or changed.
+function releaseBlocks() {
+  clearSelection();
+  setHover(null);
 }
 
 function loadSave(name) {
-  const raw = localStorage.getItem(LS_PREFIX + name);
-  if (!raw) return;
-  const data = JSON.parse(raw);
-
-  blocks.forEach(b => scene.remove(b));
-  blocks.length = 0;
-  clearSelection();
-  setHover(null);
-
-  for (const { x, y, z, s } of data) {
-    const mat = blockMaterial.clone();
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
-    mesh.userData.originalMaterial = mat;
-    mesh.userData.blockSize = s || 1;
-    mesh.position.set(x, y, z);
-    scene.add(mesh);
-    blocks.push(mesh);
-  }
-
-  currentFileName = name;
-  document.getElementById('filename-input').value = name;
-}
-
-function deleteSave(name) {
-  localStorage.removeItem(LS_PREFIX + name);
+  releaseBlocks();
+  if (model.readSave(name)) setFileName(name);
 }
 
 // ---------------- Input ----------------
@@ -671,12 +370,9 @@ function deleteSelected() {
   if (selectedBlocks.size === 0) return;
   deletedCount += selectedBlocks.size;
   selectClickCount = 0;
-  selectedBlocks.forEach(b => {
-    scene.remove(b);
-    blocks.splice(blocks.indexOf(b), 1);
-  });
-  setHover(null);
-  clearSelection();
+  const doomed = [...selectedBlocks];
+  releaseBlocks();
+  model.removeBlocks(doomed);
   if (deletedCount > 4 && blocks.length > 3) showHint(ctrlAHint);
 }
 
@@ -723,8 +419,7 @@ renderer.domElement.addEventListener('mousemove', e => {
   const hits = raycaster.intersectObjects([...blocks, grid]);
 
   if (mode === 'place') {
-    if (hits.length) updateGhost(hits[0]);
-    else ghost.visible = false;
+    refreshGhost();
   } else if (mode === 'select') {
     const blockHit = hits.find(h => blocks.includes(h.object));
     setHover(blockHit ? getBlocksInVolume(blockHit.object, blockHit.face.normal) : null);
@@ -762,7 +457,10 @@ renderer.domElement.addEventListener('click', e => {
     if (selectClickCount % 3 === 0) showHint(deleteHint);
   }
 
-  if (mode === 'place') placeBlock();
+  if (mode === 'place') {
+    placeBlock();
+    refreshGhost();
+  }
 });
 
 // ---------------- UI ----------------
@@ -775,25 +473,37 @@ ui.innerHTML = `
       <button id="select">Select</button>
     </div>
     <div class="ui-row" id="size-row">
-      <button id="size-down">−</button>
-      <span id="size-label">1×1</span>
-      <button id="size-up">+</button>
+      <button id="size-down" aria-label="Decrease size">−</button>
+      <span id="size-label" role="status">1×1</span>
+      <button id="size-up" aria-label="Increase size">+</button>
     </div>
   </div>
   <div id="ui-file">
-    <input type="text" id="filename-input" placeholder="untitled" spellcheck="false" autocomplete="off" aria-describedby="filename-hint">
-    <div class="ui-row" id="save-load-row">
-      <button id="save">Save</button>
-      <button id="load">Load</button>
-    </div>
-    <div class="ui-row" id="import-export-row">
-      <button id="import">Import</button>
-      <input type="file" id="import-file" accept=".obj" style="display:none">
-      <button id="export">Export</button>
-    </div>
-    <div class="ui-row" id="optimize-help-row">
-      <label id="optimize-label"><input type="checkbox" id="optimize"> Optimize</label>
+    <div class="ui-row">
+      <input type="text" id="filename-input" placeholder="untitled" spellcheck="false" autocomplete="off" aria-label="File name">
       <button id="help-btn" aria-label="Help" aria-expanded="false" aria-controls="help-modal">?</button>
+    </div>
+    <div class="ui-group" role="group" aria-labelledby="group-browser">
+      <div class="ui-group-label" id="group-browser">Browser</div>
+      <div class="ui-row">
+        <button id="save">Save</button>
+        <button id="load">Load</button>
+      </div>
+    </div>
+    <div class="ui-group" role="group" aria-labelledby="group-obj">
+      <div class="ui-group-label" id="group-obj">OBJ file</div>
+      <div class="ui-row">
+        <button id="export">Export</button>
+        <button id="import">Import</button>
+        <input type="file" id="import-file" accept=".obj" style="display:none">
+      </div>
+      <label id="optimize-label">
+        <span class="switch"><input type="checkbox" role="switch" id="optimize"><span class="slider"></span></span>
+        Optimize
+      </label>
+    </div>
+    <div class="ui-group" role="group" aria-labelledby="group-agent" id="agent-group">
+      <div class="ui-group-label" id="group-agent">AI agent</div>
     </div>
   </div>
 `;
@@ -806,12 +516,15 @@ function setMode(m) {
   mode = m;
   btnPlace.classList.toggle('active', m === 'place');
   btnSelect.classList.toggle('active', m === 'select');
+  btnPlace.setAttribute('aria-pressed', m === 'place');
+  btnSelect.setAttribute('aria-pressed', m === 'select');
 }
 
 btnPlace.onclick = () => {
   clearSelection();
   setHover(null);
   setMode('place');
+  refreshGhost();
 };
 
 btnSelect.onclick = () => {
@@ -836,8 +549,7 @@ document.getElementById('size-up').onclick   = () => setBlockSize(Math.min(BLOCK
 setBlockSize(0);
 
 document.getElementById('export').onclick = () => {
-  if (document.getElementById('optimize').checked) exportOptimizedOBJ();
-  else exportOBJ();
+  exportOBJ(document.getElementById('optimize').checked);
 };
 
 document.getElementById('import').onclick = () => {
@@ -848,7 +560,7 @@ document.getElementById('import-file').onchange = e => {
   const file = e.target.files[0];
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = ev => importOBJ(ev.target.result);
+  reader.onload = ev => model.importOBJ(ev.target.result);
   reader.readAsText(file);
   e.target.value = '';
 };
@@ -894,7 +606,7 @@ document.addEventListener('drop', e => {
   const file = [...e.dataTransfer.files].find(f => f.name.toLowerCase().endsWith('.obj'));
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = ev => importOBJ(ev.target.result);
+  reader.onload = ev => model.importOBJ(ev.target.result);
   reader.readAsText(file);
 });
 
@@ -923,7 +635,7 @@ function showLoadModal() {
   title.textContent = 'Load Save';
   loadModalBox.appendChild(title);
 
-  const names = getSaveNames();
+  const names = model.getSaveNames();
 
   if (names.length === 0) {
     const empty = document.createElement('div');
@@ -946,11 +658,12 @@ function showLoadModal() {
       const delBtn = document.createElement('button');
       delBtn.className = 'modal-delete-btn';
       delBtn.textContent = '×';
-      delBtn.title = 'Delete save';
-      delBtn.onclick = () => { deleteSave(name); showLoadModal(); };
+      delBtn.setAttribute('aria-label', `Delete save ${name}`);
+      delBtn.onclick = () => { model.deleteSave(name); showLoadModal(); };
 
       row.appendChild(loadBtn);
       row.appendChild(delBtn);
+      setTooltip(delBtn, 'Delete this save');
       list.appendChild(row);
     }
 
@@ -974,7 +687,7 @@ function showLoadModal() {
 function makeHint(text, role = 'status') {
   const el = document.createElement('div');
   el.className = 'hint-popover';
-  el.textContent = text;
+  renderKeys(el, text);
   el.setAttribute('role', role);
   el.setAttribute('aria-live', role === 'alert' ? 'assertive' : 'polite');
   el.setAttribute('aria-hidden', 'true');
@@ -1004,8 +717,8 @@ function showHint(el) {
   }, 5000);
 }
 
-const ctrlAHint    = makeHint('CTRL+A to Select All');
-const deleteHint   = makeHint('Press Delete to remove blocks');
+const ctrlAHint    = makeHint('[Ctrl]+[A] to select all');
+const deleteHint   = makeHint('Press [Delete] to remove blocks');
 const filenameHint = makeHint('Enter a filename', 'alert');
 filenameHint.id    = 'filename-hint';
 
@@ -1044,54 +757,51 @@ helpModal.innerHTML = `
   <div class="modal-box help-modal-box">
     <div class="help-modal-header">
       <div class="modal-title">Help using Block Builder</div>
+      <button type="button" class="help-close" aria-label="Close help">✕</button>
     </div>
-    <div class="help-body">
-      <div class="help-col-main">
-        <div class="help-section">
+    <div class="help-body" tabindex="-1">
+      <div class="help-column">
+        <section class="help-section">
           <h3>Tools &amp; Modes</h3>
-          <p><strong>Place Mode</strong> - Click on the grid to place blocks.</p>
-          <p><strong>Select Mode</strong> - Click blocks to select them. <kbd>Shift</kbd>+Click to add or remove from the selection. Press <kbd>Delete</kbd> to remove selected blocks.</p>
-          <p><strong>Size</strong> - Use <kbd>−</kbd> and <kbd>+</kbd> to change block and selection sizes.</p>
-          <p><strong>Camera</strong> - Click and drag to orbit. Right-click and drag to pan. Scroll to zoom.</p>
-        </div>
-        <div class="help-section">
+          <p><strong>Place</strong> – Click on the grid to place blocks.</p>
+          <p><strong>Select</strong> – Click blocks to select them. <kbd>Shift</kbd>+Click to add or remove from the selection. Press <kbd>Delete</kbd> to remove selected blocks.</p>
+          <p><strong>Size</strong> – Use <kbd>−</kbd> and <kbd>+</kbd> to change block and selection sizes.</p>
+          <p><strong>Camera</strong> – Drag to orbit. Right-drag to pan. Scroll to zoom.</p>
+        </section>
+        <section class="help-section">
           <h3>Saving &amp; Exporting</h3>
-          <p><strong>Save / Load</strong> - Your work is saved in the browser - enter a filename and click Save.</p>
-          <p><strong>Import / Export</strong> - Imports and exports OBJ files. You can also drag and drop an OBJ into the viewport.</p>
-          <p class="help-highlight"><strong class="help-highlight">Optimize</strong> - When enabled, exported OBJ files will reduce and merge faces to lower the overall polygon count. Use this for finalized exports intended for other tools or games. Standard exports (without Optimize selected) can be imported back into Block Builder to continue editing.</p>
-        </div>
+          <p><strong>Save / Load</strong> – Your work is saved in the browser. Enter a filename and click Save.</p>
+          <p><strong>Export / Import</strong> – Exports and imports OBJ files. You can also drag and drop an OBJ into the viewport.</p>
+          <p><strong>Optimize</strong> – Merges faces and removes internal ones to lower the polygon count. Use it for finished assets going to other tools or games. <em>Leave it off</em> for files you want to keep editing.</p>
+        </section>
       </div>
-      <div class="help-col-shortcuts">
-        <div class="help-section">
-          <h3>Shortcuts</h3>
-          <div class="help-shortcuts">
-            <span class="help-shortcut-key"><kbd>Space</kbd></span>
-            <span class="help-shortcut-desc">Toggle Place / Select mode</span>
-            <span class="help-shortcut-key"><kbd>−</kbd> / <kbd>+</kbd></span>
-            <span class="help-shortcut-desc">Decrease / increase size</span>
-            <span class="help-shortcut-key"><kbd>Shift</kbd>+Click</span>
-            <span class="help-shortcut-desc">Add block to selection</span>
-            <span class="help-shortcut-key"><kbd>Ctrl</kbd>+<kbd>A</kbd></span>
-            <span class="help-shortcut-desc">Select all blocks</span>
-            <span class="help-shortcut-key"><kbd>Delete</kbd> / Long-press</span>
-            <span class="help-shortcut-desc">Delete selected blocks</span>
-            <span class="help-shortcut-key"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></span>
-            <span class="help-shortcut-desc">Pan camera</span>
-            <span class="help-shortcut-key"><kbd>Ctrl</kbd>+<kbd>S</kbd></span>
-            <span class="help-shortcut-desc">Save</span>
-            <span class="help-shortcut-key"><kbd>Ctrl</kbd>+<kbd>L</kbd></span>
-            <span class="help-shortcut-desc">Load</span>
-            <span class="help-shortcut-key"><kbd>Ctrl</kbd>+<kbd>I</kbd></span>
-            <span class="help-shortcut-desc">Import OBJ</span>
-            <span class="help-shortcut-key"><kbd>Ctrl</kbd>+<kbd>E</kbd></span>
-            <span class="help-shortcut-desc">Export OBJ</span>
-            <span class="help-shortcut-key"><kbd>O</kbd></span>
-            <span class="help-shortcut-desc">Toggle Optimize</span>
-            <span class="help-shortcut-key"><kbd>?</kbd></span>
-            <span class="help-shortcut-desc">Open this help</span>
-          </div>
-        </div>
-      </div>
+      <section class="help-section help-shortcuts-section">
+        <h3>Shortcuts</h3>
+        <dl class="help-shortcuts">
+          <dt><kbd>Space</kbd></dt><dd>Toggle Place / Select mode</dd>
+          <dt><kbd>−</kbd> / <kbd>+</kbd></dt><dd>Decrease / increase size</dd>
+          <dt><kbd>Shift</kbd>+Click</dt><dd>Add block to selection</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>A</kbd></dt><dd>Select all blocks</dd>
+          <dt><kbd>Delete</kbd> / Long-press</dt><dd>Delete selected blocks</dd>
+          <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></dt><dd>Pan camera</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>S</kbd></dt><dd>Save</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>L</kbd></dt><dd>Load</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>I</kbd></dt><dd>Import OBJ</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>E</kbd></dt><dd>Export OBJ</dd>
+          <dt><kbd>O</kbd></dt><dd>Toggle Optimize</dd>
+          <dt><kbd>C</kbd></dt><dd>Connect or resume AI agent</dd>
+          <dt><kbd>?</kbd></dt><dd>Open this help</dd>
+        </dl>
+      </section>
+      <section class="help-section help-agents">
+        <h3>AI Agents</h3>
+        <p>Let an AI assistant that can access the web build with you.</p>
+        <ol>
+          <li>Under <strong>AI agent</strong>, switch on <strong>Connect</strong> and click <strong>Copy prompt</strong>.</li>
+          <li>Paste it to your assistant, then tell it what to build.</li>
+        </ol>
+        <p class="help-note">Keep this tab open. Connect switches off after 5 minutes of inactivity; switch it back on, or press <kbd>C</kbd>, to carry on. Only share the prompt with your assistant, as it lets them change your models and saves.</p>
+      </section>
     </div>
   </div>
 `;
@@ -1103,32 +813,31 @@ function openHelpModal() {
   helpModal.classList.remove('closing');
   helpModal.classList.add('open');
   helpModal.setAttribute('aria-hidden', 'false');
-  helpBtn.textContent = '✕';
   helpBtn.setAttribute('aria-expanded', 'true');
-  helpBtn.setAttribute('aria-label', 'Close');
+  keysHeld.clear();
+  helpModal.querySelector('.help-body').scrollTop = 0;
+  helpModal.querySelector('.help-close').focus();
 }
 
 function closeHelpModal() {
   helpModal.classList.remove('open');
   helpModal.classList.add('closing');
   helpModal.setAttribute('aria-hidden', 'true');
-  helpBtn.textContent = '?';
   helpBtn.setAttribute('aria-expanded', 'false');
-  helpBtn.setAttribute('aria-label', 'Help');
+  helpBtn.focus({ preventScroll: true });
   helpModal.addEventListener('animationend', () => helpModal.classList.remove('closing'), { once: true });
 }
 
-helpBtn.addEventListener('click', () => {
-  if (helpModal.classList.contains('open')) closeHelpModal();
-  else openHelpModal();
-});
+helpModal.querySelector('.help-close').addEventListener('click', closeHelpModal);
+
+helpBtn.addEventListener('click', openHelpModal);
 
 helpModal.addEventListener('click', e => {
   if (e.target === helpModal) closeHelpModal();
 });
 
 helpModal.addEventListener('wheel', e => {
-  const box = helpModal.querySelector('.modal-box');
+  const box = helpModal.querySelector('.help-body');
   if (box.contains(e.target)) return;
   const lineHeight = 20;
   const delta = e.deltaMode === 2 ? e.deltaY * box.clientHeight
@@ -1151,6 +860,10 @@ window.addEventListener('keydown', e => {
     else openHelpModal();
     return;
   }
+  // While help is open, keys belong to it, not to the scene behind.
+  if (helpModal.classList.contains('open')) return;
+  // Space operates a focused switch rather than changing mode.
+  if (e.key === ' ' && e.target.matches('[role="switch"]')) return;
   if (!e.ctrlKey && e.key === '-') {
     e.preventDefault();
     setBlockSize(Math.max(0, blockSizeIndex - 1));
@@ -1190,14 +903,20 @@ window.addEventListener('keydown', e => {
   }
   if (e.ctrlKey && e.key === 'e') {
     e.preventDefault();
-    if (document.getElementById('optimize').checked) exportOptimizedOBJ();
-    else exportOBJ();
+    exportOBJ(document.getElementById('optimize').checked);
     return;
   }
   if (!e.ctrlKey && e.key === 'o') {
     e.preventDefault();
     const cb = document.getElementById('optimize');
     cb.checked = !cb.checked;
+    return;
+  }
+
+  // Only ever switches on: switching off cancels the session ID.
+  if (e.key === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const agent = document.getElementById('agent-toggle');
+    if (!agent.checked) agent.click();
     return;
   }
 
@@ -1211,6 +930,7 @@ window.addEventListener('keydown', e => {
       clearSelection();
       setHover(null);
       setMode('place');
+      refreshGhost();
     }
   }
   if (e.key === 'Delete') deleteSelected();
@@ -1219,6 +939,36 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => {
   if (document.activeElement === document.getElementById('filename-input')) return;
   keysHeld.delete(e.key);
+});
+
+// ---------------- Descriptions ----------------
+for (const [id, text] of Object.entries({
+  'place':          'Place blocks. [Space] switches mode',
+  'select':         'Select, move and delete blocks. [Space] switches mode',
+  'size-down':      'Smaller size [−]',
+  'size-up':        'Larger size [+]',
+  'filename-input': 'Name for browser saves and exported files',
+  'help-btn':       'How to use Block Builder [?]',
+  'save':           'Save in this browser [Ctrl]+[S]',
+  'load':           'Open a save from this browser [Ctrl]+[L]',
+  'export':         'Download the model as an OBJ file [Ctrl]+[E]',
+  'import':         'Add an OBJ file from your device [Ctrl]+[I]',
+})) {
+  setTooltip(document.getElementById(id), text);
+}
+setTooltip(document.getElementById('optimize-label'), 'Export with fewer polygons for finished models [O]', document.getElementById('optimize'));
+setTooltip(helpModal.querySelector('.help-close'), 'Close help [Esc]');
+
+// ---------------- Agent API ----------------
+setupAgentBridge({
+  container: document.getElementById('agent-group'),
+  execute: createExecutor({
+    model,
+    releaseBlocks,
+    getFileName: () => currentFileName,
+    setFileName,
+    downloadOBJ,
+  }),
 });
 
 // ---------------- Render ----------------
@@ -1248,6 +998,7 @@ function animate() {
     controls.target.add(_panDelta);
   }
 
+  updateGrid();
   controls.update();
   renderer.render(scene, camera);
 }
