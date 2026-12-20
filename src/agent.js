@@ -3,7 +3,7 @@
   Nothing is sent anywhere until the user enables it, and it pauses when idle.
 */
 
-export const API_URL = import.meta.env.VITE_API_URL || `${import.meta.env.BASE_URL}api`;
+const API_URL = import.meta.env.VITE_API_URL || `${import.meta.env.BASE_URL}api`;
 const STORAGE_KEY = 'bb_agent_session'; // per tab, survives reload
 const MAX_RESULT = 4_500_000; // characters; function request bodies are capped
 const PAUSED_KEY = 'bb_agent_paused';
@@ -12,6 +12,15 @@ const RETRY_MS = 3000;
 const MAX_RETRY_MS = 60_000;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/** The handover message a user pastes to their AI agent. */
+function agentPrompt(session) {
+  const url = new URL(API_URL, location.href).href;
+  return `Connect to the Block Builder API at ${url} and read its instructions (open that address first). `
+    + `My session ID is ${session}. Use it to create and edit 3D block models as I ask, `
+    + 'checking the current model before you change it. '
+    + 'If you get NO_ACTIVE_SESSION, ask me to switch Connect back on.';
+}
 
 function fit(results) {
   if (JSON.stringify(results).length <= MAX_RESULT) return results;
@@ -30,9 +39,9 @@ export function setupAgentBridge({ container, execute }) {
         <input type="checkbox" role="switch" id="agent-toggle">
         <span class="slider"></span>
       </span>
-      <span id="agent-text">Agent</span>
+      <span id="agent-text">Connect</span>
     </label>
-    <button id="agent-copy" title="Copy the session ID for your AI agent" hidden>Copy ID</button>
+    <button id="agent-copy" title="Copy a message to paste to your AI agent" hidden>Copy prompt</button>
   `;
   container.appendChild(row);
 
@@ -51,7 +60,7 @@ export function setupAgentBridge({ container, execute }) {
   function setStatus(status, title) {
     row.dataset.status = status;
     row.title = title;
-    text.textContent = status === 'paused' ? 'Agent (paused)' : 'Agent';
+    text.textContent = status === 'paused' ? 'Connect (paused)' : 'Connect';
   }
 
   async function run({ session, abort }) {
@@ -121,17 +130,15 @@ export function setupAgentBridge({ container, execute }) {
     setStatus('paused', 'Paused after 5 minutes without commands. Switch on to resume with the same ID.');
   }
 
-  // Keep Space for the focused switch, not the app's Place/Select shortcut.
-  toggle.onkeydown = e => { if (e.key === ' ') e.stopPropagation(); };
   toggle.onchange =() => (toggle.checked ? enable() : disable());
 
   copy.onclick = async () => {
     try {
-      await navigator.clipboard.writeText(active.session);
+      await navigator.clipboard.writeText(agentPrompt(active.session));
       copy.textContent = 'Copied';
-      setTimeout(() => { copy.textContent = 'Copy ID'; }, 1500);
+      setTimeout(() => { copy.textContent = 'Copy prompt'; }, 1500);
     } catch {
-      window.prompt('Session ID', active.session);
+      window.prompt('Copy this prompt for your AI agent', agentPrompt(active.session));
     }
   };
 

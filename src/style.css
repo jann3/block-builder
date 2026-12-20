@@ -28,14 +28,9 @@ body {
 }
 
 @media (max-width: 27rem) {
-    #ui-file {
+    #ui #ui-file {
         width: 100%;
         margin-left: 0;
-        grid-template-columns: 1fr 1fr;
-    }
-
-    #optimize-help-row {
-        justify-content: space-between;
     }
 }
 
@@ -61,25 +56,71 @@ body {
 }
 
 #ui-file {
-    display: grid;
-    grid-template-columns: min-content auto;
-    gap: 6px;
+    width: 15rem;
     margin-left: 4px;
 }
 
+#ui-file .ui-row > button:not(#help-btn, #agent-copy) {
+    flex: 1;
+}
+
+#ui-file #filename-input {
+    flex: 1;
+}
+
+/* A labelled group: a short rule, the name, then a rule to the edge. */
+.ui-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ui-group-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 0;
+    line-height: 1;
+    color: #a9a5c0;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    user-select: none;
+}
+
+.ui-group-label::before,
+.ui-group-label::after {
+    content: '';
+    height: 1px;
+    background: #45456b;
+}
+
+.ui-group-label::before {
+    width: 0.75rem;
+}
+
+.ui-group-label::after {
+    flex: 1;
+}
+
+#ui .ui-group > label {
+    align-self: flex-start;
+}
+
 #agent-row {
-    grid-column: 1 / -1;
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 6px;
+    min-height: 1.6rem; /* no jump when Copy ID appears */
 }
 
 #agent-row[data-status="error"] #agent-label {
     color: #ff3366;
 }
 
-/* ---- Agent switch ---- */
+/* ---- Switches ---- */
 #ui .switch {
     position: relative;
     width: 2.2rem;
@@ -88,13 +129,14 @@ body {
 }
 
 /* The real checkbox stays focusable, but invisible under the slider. */
-#ui .switch input[type="checkbox"] {
+#ui .switch input {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     margin: 0;
     opacity: 0;
+    cursor: pointer;
 }
 
 .switch .slider {
@@ -140,13 +182,8 @@ body {
     padding: 2px 8px;
 }
 
-#agent-copy[hidden] {
+#ui #agent-copy[hidden] {
     display: none;
-}
-
-#save-load-row > button,
-#import-export-row > button {
-    flex: 1;
 }
 
 .ui-row {
@@ -216,40 +253,6 @@ body {
     user-select: none;
 }
 
-#ui input[type="checkbox"] {
-    appearance: none;
-    -webkit-appearance: none;
-    display: grid;
-    place-content: center;
-    width: 1.1rem;
-    height: 1.1rem;
-    background: var(--color-bg-dark);
-    border: 1px solid var(--color-grid);
-    border-radius: 3px;
-    cursor: pointer;
-    transition: background 0.15s, border-color 0.15s;
-    flex-shrink: 0;
-}
-
-#ui input[type="checkbox"]::after {
-    content: '';
-    width: 0.3rem;
-    height: 0.55rem;
-    border-right: 2px solid transparent;
-    border-bottom: 2px solid transparent;
-    transform: rotate(45deg) translate(-1px, -1px);
-    transition: border-color 0.15s;
-}
-
-#ui input[type="checkbox"]:checked {
-    background: var(--color-selected);
-    border-color: var(--color-selected);
-}
-
-#ui input[type="checkbox"]:checked::after {
-    border-color: #fff;
-}
-
 /* ---- Help Button ---- */
 #ui #help-btn {
     width: 1.6rem;
@@ -259,8 +262,6 @@ body {
     font-size: 0.95rem;
     font-weight: 400;
     flex-shrink: 0;
-    position: relative;
-    z-index: 1001;
     transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 
@@ -299,92 +300,146 @@ body {
 }
 
 .modal-box.help-modal-box {
-    max-width: 648px;
-    max-height: calc(100vh - 40px);
-    overflow-y: auto;
-    gap: 16px;
+    width: 100%;
+    max-width: 34rem;
+    max-height: 100%;
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+    font-family: Arial, Helvetica, sans-serif;
 }
 
+/* The header stays put while the body scrolls, keeping close in reach. */
 .help-modal-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
+    padding: 12px 12px 12px 24px;
+    border-bottom: 1px solid #45456b;
+}
+
+.help-close {
+    width: 2rem;
+    height: 2rem;
+    flex-shrink: 0;
+    background: transparent;
+    color: var(--color-text);
+    border: 1px solid var(--color-grid);
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 1rem;
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.help-close:hover {
+    background: var(--color-selected);
+    border-color: var(--color-selected);
+    color: #fff;
 }
 
 .help-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 28px 40px;
+    padding: 20px 24px 24px;
+    overflow-y: auto;
+    color: var(--color-text);
+    font-size: 0.95rem;
+    line-height: 1.55;
+}
+
+.help-body:focus {
+    outline: none;
+}
+
+.help-column {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 28px;
 }
-
-.help-col-main {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-}
-
-.help-col-shortcuts {
-    display: flex;
-    flex-direction: column;
-}
-
-.help-section {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
-.help-section:not(:last-child) {
-    margin-bottom: 8px;
-}
-
 
 .help-section h3 {
-    color: #ddd;
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 1rem;
-    font-weight: 700;
-    margin: 0;
+    margin: 0 0 12px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #45456b;
+    color: #fff;
+    font-size: 0.8rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
 }
 
 .help-section p {
-    color: var(--color-text);
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 0.95rem;
-    margin: 0;
-    line-height: 1.5;
+    margin: 0 0 10px;
 }
 
-.help-url {
-    overflow-wrap: anywhere;
-    user-select: all;
+.help-section p:last-child {
+    margin-bottom: 0;
+}
+
+.help-section strong {
+    color: #fff;
+}
+
+.help-section ol {
+    margin: 0 0 12px;
+    padding-left: 1.3rem;
+}
+
+.help-section li {
+    margin-bottom: 6px;
+}
+
+.help-section li::marker {
+    color: var(--color-selected);
+    font-weight: bold;
+}
+
+.help-section .help-note {
+    font-size: 0.85rem;
+    color: #a9a5c0;
 }
 
 .help-shortcuts {
     display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 6px 16px;
-    align-items: center;
+    grid-template-columns: fit-content(9.5rem) minmax(0, 1fr);
+    margin: 0;
 }
 
-.help-shortcut-key {
+.help-shortcuts dt,
+.help-shortcuts dd {
     display: flex;
-    gap: 3px;
+    flex-wrap: wrap;
     align-items: center;
-    white-space: nowrap;
-    color: var(--color-text);
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 0.95rem;
+    gap: 3px;
+    margin: 0;
+    padding: 5px 0;
+    border-bottom: 1px solid #353537;
 }
 
-.help-highlight {
-    color: #ddd;
+.help-shortcuts dt {
+    padding-right: 16px;
 }
 
-.help-shortcut-desc {
-    color: var(--color-text);
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 0.95rem;
+.help-shortcuts dt:last-of-type,
+.help-shortcuts dd:last-of-type {
+    border-bottom: none;
+}
+
+/* Two columns when there is room, including phones held sideways. */
+@media (min-width: 46rem), (orientation: landscape) and (min-width: 36rem) {
+    .modal-box.help-modal-box {
+        max-width: 56rem;
+    }
+
+    .help-body {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .help-agents {
+        grid-column: 1 / -1;
+    }
 }
 
 kbd {

@@ -13,8 +13,8 @@ A simple browser-based 3D voxel mesh tool built with Three.js. Place and remove 
 - **Filename** — type a project name into the filename field; this name is used as the OBJ filename when exporting
 - **OBJ import** — import an OBJ file via the Import button or by dragging and dropping a `.obj` file onto the window; both standard and optimized exports are supported
 - **OBJ export** — export the mesh as a standard OBJ file; standard exports can be re-imported into Block Builder to continue editing
-- **Optimized OBJ export** — tick Optimize before exporting to get a clean mesh with faces reduced and merged for a lower polygon count; intended for finalized exports to other tools or games
-- **Agent API** — switch on Agent to let an AI agent inspect and modify the open model over HTTP (see [Agent API](#agent-api))
+- **Optimized OBJ export** — switch on Optimize before exporting to get a clean mesh with faces reduced and merged for a lower polygon count; intended for finalized exports to other tools or games
+- **Agent API** — switch on Connect (under AI agent) to let an AI agent inspect and modify the open model over HTTP (see [Agent API](#agent-api))
 - **Help modal** — click the `?` button to open an in-app help overlay covering all features and shortcuts; press `?` or Escape to dismiss
 - **Responsive layout** — the toolbar rearranges for portrait and small screens, with the file controls moving to the bottom of the screen when space is limited
 
@@ -39,8 +39,8 @@ agent ──POST /api──▶ Netlify Function ◀──long poll── browser
 ```
 
 1. Run `npx netlify-cli dev` (plain `npm run dev` does not serve the function), or deploy to Netlify.
-2. In the app, switch on **Agent**, then **Copy ID**.
-3. Give the agent the API URL and that session ID. `GET /api` returns every operation, its parameters and the limits.
+2. In the app, switch on **Connect** (under AI agent), then **Copy prompt**.
+3. Paste the prompt to your agent. It contains the API address and session ID; `GET /api` returns every operation, its parameters and the limits.
 
 ```bash
 curl http://localhost:8888/api
@@ -58,8 +58,8 @@ Coordinates are integer grid cells, with `y = 0` resting on the ground. A single
 
 Things to know:
 
-- **Access:** anyone holding the session ID can read and change the model and its localStorage saves while Agent is on. Switching it off revokes the ID.
-- **Idle pause:** after 5 minutes without a command the tab stops polling. Switch **Agent** on again to resume with the same ID.
+- **Access:** anyone holding the session ID can read and change the model and its localStorage saves while Connect is on. Switching it off revokes the ID.
+- **Idle pause:** after 5 minutes without a command the tab stops polling. Switch **Connect** on again to resume with the same ID.
 - **Tab:** it must stay open. One command (or batch) is processed at a time per session.
 - **Usage:** a connected tab holds a function request open continuously (one request every 20 seconds when idle), which counts against your Netlify usage, mostly as function compute time.
 - **Rate limit:** 300 requests per minute per IP and domain, set in the function's `config`. Over that, Netlify answers `429`.

@@ -42,7 +42,7 @@ const DESCRIPTION = {
   ok: true,
   name: 'Block Builder API',
   usage: {
-    session: 'Shown in the Block Builder tab after enabling "Agent". Required in every POST.',
+    session: 'In the prompt the user copies from Block Builder (Connect, then Copy prompt). Required in every POST.',
     single: { session: '<id>', op: 'add_block', params: { x: 0, y: 0, z: 0, color: '#ff8800' } },
     batch: { session: '<id>', commands: [{ op: 'clear' }, { op: 'get_info' }] },
     response: '{ok:true, result} for single; {ok, results:[{ok, result|error}]} for batch.',
@@ -82,7 +82,7 @@ async function poll(store, session, result, hold) {
 async function dispatch(store, session, commands, batch, hold) {
   const seen = Number(await store.get(`${session}/seen`));
   if (!seen || Date.now() - seen > STALE_MS) {
-    return fail(409, 'NO_ACTIVE_SESSION', 'No open Block Builder tab is connected with this session ID. The tab pauses when idle: switch Agent on to resume.');
+    return fail(409, 'NO_ACTIVE_SESSION', 'No open Block Builder tab is connected with this session ID. The tab pauses when idle: switch Connect on to resume.');
   }
 
   const cmdKey = `${session}/cmd`;
@@ -132,7 +132,7 @@ export function createHandler(getBridgeStore, { pollHold = POLL_HOLD_MS, wait = 
 
     const session = body?.session;
     if (typeof session !== 'string' || !SESSION.test(session)) {
-      return fail(400, 'INVALID_SESSION', '"session" must be the ID shown in the Block Builder tab.');
+      return fail(400, 'INVALID_SESSION', '"session" must be the ID from the Block Builder prompt.');
     }
 
     try {

@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls';
 import { createModel, DEFAULT_COLOR } from './model.js';
 import { createExecutor } from './commands.js';
-import { setupAgentBridge, API_URL } from './agent.js';
+import { setupAgentBridge } from './agent.js';
 
 /*
   CLEAN BASELINE IMPLEMENTATION
@@ -436,19 +436,31 @@ ui.innerHTML = `
     </div>
   </div>
   <div id="ui-file">
-    <input type="text" id="filename-input" placeholder="untitled" spellcheck="false" autocomplete="off" aria-describedby="filename-hint">
-    <div class="ui-row" id="save-load-row">
-      <button id="save">Save</button>
-      <button id="load">Load</button>
-    </div>
-    <div class="ui-row" id="import-export-row">
-      <button id="import">Import</button>
-      <input type="file" id="import-file" accept=".obj" style="display:none">
-      <button id="export">Export</button>
-    </div>
-    <div class="ui-row" id="optimize-help-row">
-      <label id="optimize-label"><input type="checkbox" id="optimize"> Optimize</label>
+    <div class="ui-row">
+      <input type="text" id="filename-input" placeholder="untitled" spellcheck="false" autocomplete="off" aria-label="File name" aria-describedby="filename-hint">
       <button id="help-btn" aria-label="Help" aria-expanded="false" aria-controls="help-modal">?</button>
+    </div>
+    <div class="ui-group" role="group" aria-labelledby="group-browser">
+      <div class="ui-group-label" id="group-browser">Browser</div>
+      <div class="ui-row">
+        <button id="save">Save</button>
+        <button id="load">Load</button>
+      </div>
+    </div>
+    <div class="ui-group" role="group" aria-labelledby="group-obj">
+      <div class="ui-group-label" id="group-obj">OBJ file</div>
+      <div class="ui-row">
+        <button id="export">Export</button>
+        <button id="import">Import</button>
+        <input type="file" id="import-file" accept=".obj" style="display:none">
+      </div>
+      <label id="optimize-label">
+        <span class="switch"><input type="checkbox" role="switch" id="optimize"><span class="slider"></span></span>
+        Optimize
+      </label>
+    </div>
+    <div class="ui-group" role="group" aria-labelledby="group-agent" id="agent-group">
+      <div class="ui-group-label" id="group-agent">AI agent</div>
     </div>
   </div>
 `;
@@ -698,62 +710,50 @@ helpModal.innerHTML = `
   <div class="modal-box help-modal-box">
     <div class="help-modal-header">
       <div class="modal-title">Help using Block Builder</div>
+      <button type="button" class="help-close" aria-label="Close help">✕</button>
     </div>
-    <div class="help-body">
-      <div class="help-col-main">
-        <div class="help-section">
+    <div class="help-body" tabindex="-1">
+      <div class="help-column">
+        <section class="help-section">
           <h3>Tools &amp; Modes</h3>
-          <p><strong>Place Mode</strong> - Click on the grid to place blocks.</p>
-          <p><strong>Select Mode</strong> - Click blocks to select them. <kbd>Shift</kbd>+Click to add or remove from the selection. Press <kbd>Delete</kbd> to remove selected blocks.</p>
-          <p><strong>Size</strong> - Use <kbd>−</kbd> and <kbd>+</kbd> to change block and selection sizes.</p>
-          <p><strong>Camera</strong> - Click and drag to orbit. Right-click and drag to pan. Scroll to zoom.</p>
-        </div>
-        <div class="help-section">
+          <p><strong>Place</strong> – Click on the grid to place blocks.</p>
+          <p><strong>Select</strong> – Click blocks to select them. <kbd>Shift</kbd>+Click to add or remove from the selection. Press <kbd>Delete</kbd> to remove selected blocks.</p>
+          <p><strong>Size</strong> – Use <kbd>−</kbd> and <kbd>+</kbd> to change block and selection sizes.</p>
+          <p><strong>Camera</strong> – Drag to orbit. Right-drag to pan. Scroll to zoom.</p>
+        </section>
+        <section class="help-section">
           <h3>Saving &amp; Exporting</h3>
-          <p><strong>Save / Load</strong> - Your work is saved in the browser - enter a filename and click Save.</p>
-          <p><strong>Import / Export</strong> - Imports and exports OBJ files. You can also drag and drop an OBJ into the viewport.</p>
-          <p class="help-highlight"><strong class="help-highlight">Optimize</strong> - When enabled, exported OBJ files will reduce and merge faces to lower the overall polygon count. Use this for finalized exports intended for other tools or games. Standard exports (without Optimize selected) can be imported back into Block Builder to continue editing.</p>
-        </div>
-        <div class="help-section">
-          <h3>AI Agents</h3>
-          <p>An AI agent that can send HTTP requests can build, edit, save and export the model in this tab.</p>
-          <p>1. Switch on <strong>Agent</strong> and click <strong>Copy ID</strong>.</p>
-          <p>2. Give your agent the ID and this address, for example: <em>“Use the Block Builder API at <span class="help-url">${new URL(API_URL, location.href).href}</span> with session ID (paste it) to build a small house.”</em></p>
-          <p>The agent can send a <kbd>GET</kbd> request to that address to learn every operation.</p>
-          <p>Keep this tab open. Agent switches off after 5 minutes without a command; switch it on again to resume with the same ID. Anyone with the ID can change your model and saves, so only share it with your agent. Switching Agent off yourself cancels the ID.</p>
-        </div>
+          <p><strong>Save / Load</strong> – Your work is saved in the browser. Enter a filename and click Save.</p>
+          <p><strong>Export / Import</strong> – Exports and imports OBJ files. You can also drag and drop an OBJ into the viewport.</p>
+          <p><strong>Optimize</strong> – Merges faces and removes internal ones to lower the polygon count. Use it for finished assets going to other tools or games. Leave it off for files you want to import and keep editing.</p>
+        </section>
       </div>
-      <div class="help-col-shortcuts">
-        <div class="help-section">
-          <h3>Shortcuts</h3>
-          <div class="help-shortcuts">
-            <span class="help-shortcut-key"><kbd>Space</kbd></span>
-            <span class="help-shortcut-desc">Toggle Place / Select mode</span>
-            <span class="help-shortcut-key"><kbd>−</kbd> / <kbd>+</kbd></span>
-            <span class="help-shortcut-desc">Decrease / increase size</span>
-            <span class="help-shortcut-key"><kbd>Shift</kbd>+Click</span>
-            <span class="help-shortcut-desc">Add block to selection</span>
-            <span class="help-shortcut-key"><kbd>Ctrl</kbd>+<kbd>A</kbd></span>
-            <span class="help-shortcut-desc">Select all blocks</span>
-            <span class="help-shortcut-key"><kbd>Delete</kbd> / Long-press</span>
-            <span class="help-shortcut-desc">Delete selected blocks</span>
-            <span class="help-shortcut-key"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></span>
-            <span class="help-shortcut-desc">Pan camera</span>
-            <span class="help-shortcut-key"><kbd>Ctrl</kbd>+<kbd>S</kbd></span>
-            <span class="help-shortcut-desc">Save</span>
-            <span class="help-shortcut-key"><kbd>Ctrl</kbd>+<kbd>L</kbd></span>
-            <span class="help-shortcut-desc">Load</span>
-            <span class="help-shortcut-key"><kbd>Ctrl</kbd>+<kbd>I</kbd></span>
-            <span class="help-shortcut-desc">Import OBJ</span>
-            <span class="help-shortcut-key"><kbd>Ctrl</kbd>+<kbd>E</kbd></span>
-            <span class="help-shortcut-desc">Export OBJ</span>
-            <span class="help-shortcut-key"><kbd>O</kbd></span>
-            <span class="help-shortcut-desc">Toggle Optimize</span>
-            <span class="help-shortcut-key"><kbd>?</kbd></span>
-            <span class="help-shortcut-desc">Open this help</span>
-          </div>
-        </div>
-      </div>
+      <section class="help-section help-shortcuts-section">
+        <h3>Shortcuts</h3>
+        <dl class="help-shortcuts">
+          <dt><kbd>Space</kbd></dt><dd>Toggle Place / Select mode</dd>
+          <dt><kbd>−</kbd> / <kbd>+</kbd></dt><dd>Decrease / increase size</dd>
+          <dt><kbd>Shift</kbd>+Click</dt><dd>Add block to selection</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>A</kbd></dt><dd>Select all blocks</dd>
+          <dt><kbd>Delete</kbd> / Long-press</dt><dd>Delete selected blocks</dd>
+          <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></dt><dd>Pan camera</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>S</kbd></dt><dd>Save</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>L</kbd></dt><dd>Load</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>I</kbd></dt><dd>Import OBJ</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>E</kbd></dt><dd>Export OBJ</dd>
+          <dt><kbd>O</kbd></dt><dd>Toggle Optimize</dd>
+          <dt><kbd>?</kbd></dt><dd>Open this help</dd>
+        </dl>
+      </section>
+      <section class="help-section help-agents">
+        <h3>AI Agents</h3>
+        <p>Let an AI assistant that can access the web build with you.</p>
+        <ol>
+          <li>Under <strong>AI agent</strong>, switch on <strong>Connect</strong> and click <strong>Copy prompt</strong>.</li>
+          <li>Paste it to your assistant, then tell it what to build.</li>
+        </ol>
+        <p class="help-note">Keep this tab open. Connect switches off after 5 minutes of inactivity; switch it back on to carry on. Only share the prompt with your assistant, as it lets them change your models and saves.</p>
+      </section>
     </div>
   </div>
 `;
@@ -765,32 +765,31 @@ function openHelpModal() {
   helpModal.classList.remove('closing');
   helpModal.classList.add('open');
   helpModal.setAttribute('aria-hidden', 'false');
-  helpBtn.textContent = '✕';
   helpBtn.setAttribute('aria-expanded', 'true');
-  helpBtn.setAttribute('aria-label', 'Close');
+  keysHeld.clear();
+  helpModal.querySelector('.help-body').scrollTop = 0;
+  helpModal.querySelector('.help-close').focus();
 }
 
 function closeHelpModal() {
   helpModal.classList.remove('open');
   helpModal.classList.add('closing');
   helpModal.setAttribute('aria-hidden', 'true');
-  helpBtn.textContent = '?';
   helpBtn.setAttribute('aria-expanded', 'false');
-  helpBtn.setAttribute('aria-label', 'Help');
+  helpBtn.focus({ preventScroll: true });
   helpModal.addEventListener('animationend', () => helpModal.classList.remove('closing'), { once: true });
 }
 
-helpBtn.addEventListener('click', () => {
-  if (helpModal.classList.contains('open')) closeHelpModal();
-  else openHelpModal();
-});
+helpModal.querySelector('.help-close').addEventListener('click', closeHelpModal);
+
+helpBtn.addEventListener('click', openHelpModal);
 
 helpModal.addEventListener('click', e => {
   if (e.target === helpModal) closeHelpModal();
 });
 
 helpModal.addEventListener('wheel', e => {
-  const box = helpModal.querySelector('.modal-box');
+  const box = helpModal.querySelector('.help-body');
   if (box.contains(e.target)) return;
   const lineHeight = 20;
   const delta = e.deltaMode === 2 ? e.deltaY * box.clientHeight
@@ -813,6 +812,10 @@ window.addEventListener('keydown', e => {
     else openHelpModal();
     return;
   }
+  // While help is open, keys belong to it, not to the scene behind.
+  if (helpModal.classList.contains('open')) return;
+  // Space operates a focused switch rather than changing mode.
+  if (e.key === ' ' && e.target.matches('[role="switch"]')) return;
   if (!e.ctrlKey && e.key === '-') {
     e.preventDefault();
     setBlockSize(Math.max(0, blockSizeIndex - 1));
@@ -884,7 +887,7 @@ window.addEventListener('keyup', e => {
 
 // ---------------- Agent API ----------------
 setupAgentBridge({
-  container: document.getElementById('ui-file'),
+  container: document.getElementById('agent-group'),
   execute: createExecutor({
     model,
     releaseBlocks,
